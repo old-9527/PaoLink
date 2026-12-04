@@ -1,3 +1,46 @@
+# PaoLink
+
+**Phone projection for Xiaomi CarWith / OPPO Car+ / vivo Jovi InCar, running as a pane inside the PaoPao car launcher.**
+
+PaoLink is a fork of [MiAuto](https://github.com/PiggyBackBayonet/MiAuto) (AGPL-3.0), application id `com.paopao.paolink`.
+Nothing is installed on the phone and no developer options are needed.
+
+English · [简体中文](README.zh-CN.md)
+
+## What differs from upstream
+
+- A new entry screen, `com.paopao.paolink.ui.LinkActivity` (large pairing code, connecting / connected / reconnecting pages).
+- Runs as a pane app inside the PaoPao launcher's app container; reconnects at the new size when the pane is resized.
+- Wi-Fi Direct only (a regular app cannot start the car hotspot); works while the car hotspot is on.
+- Call microphone captured by PaoLink itself (stereo downmix, echo cancellation, gain control) for head units whose voice-call source records silence.
+- The phone's now-playing track is published as a system media session, so steering-wheel keys work.
+- A "connected" page after the phone returns to the car's home screen, with one tap back to projection.
+
+## Build
+
+JDK 17, Android SDK 36, NDK `29.0.14206865`, CMake `3.22.1` (same as upstream).
+
+```sh
+tools/build-sdk.sh                      # fetches the protocol SDK, see below
+./gradlew :app:assembleGithubRelease    # APKs under app/build/outputs/apk/github/
+```
+
+The ICCOA CarLink protocol layer is a third-party proprietary SDK. It is not part of this project, is not covered by
+AGPL-3.0, and is **not in git**. `tools/build-sdk.sh` downloads the public MiAuto 0.1.1 release APK (SHA-256 checked),
+extracts the SDK, applies PaoLink's patches and writes `app/libs/icar-sdk.dex`. It needs `apktool`, `perl`, `unzip`,
+`curl` and `shasum`. Without that file the build succeeds but the app cannot connect to a phone.
+See [app/libs/README.md](app/libs/README.md).
+
+Release signing reads an untracked `key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
+
+## License
+
+AGPL-3.0, see [LICENSE](LICENSE). All upstream notices are preserved; see "Credits and license" in the upstream README below.
+
+---
+
+> 以下是上游 MiAuto 的原始说明，原样保留。 / The upstream MiAuto README follows, unchanged.
+
 # MiAuto
 
 **Xiaomi CarWith, OPPO Car+, vivo Jovi InCar and other ICCOA CarLink phones, on your car's head

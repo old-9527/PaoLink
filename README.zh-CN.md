@@ -1,3 +1,53 @@
+# PaoLink
+
+**安卓手机投屏到车机（小米 CarWith / OPPO Car+ 车联 / vivo Jovi InCar），装在「跑跑桌面」的分区里用。**
+
+PaoLink 是 [MiAuto](https://github.com/PiggyBackBayonet/MiAuto)（AGPL-3.0）的派生版本，包名 `com.paopao.paolink`。
+手机端不用装任何东西，也不用开开发者选项；华为、荣耀、三星不支持这套协议。
+
+[English](README.md) · 简体中文
+
+## 和上游的区别
+
+- 新的入口界面 `com.paopao.paolink.ui.LinkActivity`：大号配对码、连接中 / 已连接 / 重连中几个页面。
+- 作为跑跑桌面容器里的一个分区应用运行：分区大小变了自动按新尺寸重连，只抖十几个像素不重连。
+- 只走 Wi-Fi 直连（普通应用开不了车机热点）；车机热点开着也能连。
+- 通话麦克风由 PaoLink 自己录（双声道合单声道 + 回声消除 + 自动增益），解决部分车机「通话」音源录出来没声音的问题。
+- 手机正在放的歌发布成系统媒体会话，方向盘按键可以切歌、暂停；失去音频焦点时暂停手机。
+- 手机点「返回车机」后显示已连接页，可一键回到投屏。
+- 手机上显示的车机名改为 PaoLink。
+
+## 构建
+
+需要 JDK 17、Android SDK 36、NDK `29.0.14206865`、CMake `3.22.1`（同上游）。
+
+```sh
+tools/build-sdk.sh                      # 取协议 SDK，见下
+./gradlew :app:assembleGithubRelease    # 产物在 app/build/outputs/apk/github/
+```
+
+### 协议 SDK 不在仓库里
+
+ICCOA CarLink 协议层是第三方闭源 SDK，不属于本项目，也不受 AGPL-3.0 约束，所以**不进 git**。
+`tools/build-sdk.sh` 会自动从 MiAuto 0.1.1 的公开发布包里取出它（下载后核对 SHA-256），
+打上 PaoLink 需要的几处改动，放到 `app/libs/icar-sdk.dex`。需要 `apktool`、`perl`、`unzip`、`curl`、`shasum`。
+
+没有这个文件也能编译通过，但装出来连不上手机。细节见 [app/libs/README.md](app/libs/README.md)。
+
+### 签名
+
+正式包的签名信息放在不进 git 的 `key.properties` 里（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）；
+没有这个文件时正式包不会重新签名。
+
+## 许可
+
+AGPL-3.0，见 [LICENSE](LICENSE)。上游及更早各层的版权声明全部保留，见下方原始说明的「致谢与许可」。
+CarWith、Car+、Jovi InCar 等名称属于各自的权利人，本项目与它们没有关联。
+
+---
+
+> 以下是上游 MiAuto 的原始说明，原样保留。 / The upstream MiAuto README follows, unchanged.
+
 # MiAuto
 
 **小米 CarWith / OPPO Car+ 车联 / vivo Jovi InCar 等 ICCOA CarLink 手机，直接上车机大屏。无线连接。**

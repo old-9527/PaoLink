@@ -77,3 +77,9 @@
 -keep class androidx.room.** { *; }
 -keep class androidx.room.util.** { *; }
 -keep class androidx.sqlite.db.** { *; }
+
+# --- PaoLink：SDK 字节码里直接调用（SDK 在 R8 之后才注入），名字和签名不能变 ---
+-keep class com.paopao.paolink.audio.CarMic { public static boolean capture(java.lang.Object); }
+-keep class com.paopao.paolink.audio.CallPlayback { public static int write(android.media.AudioTrack, byte[], int, int, int); }
+-keepclasseswithmembernames class com.paopao.paolink.audio.SpeexEcho { native <methods>; }
+-keep class com.paopao.paolink.core.BleProbe { public static void onGattState(int); }

@@ -107,8 +107,8 @@
     <application
         android:name=".App"
         android:hardwareAccelerated="true"
-        android:icon="@mipmap/ic_launcher"
-        android:label="@string/title"
+        android:icon="@drawable/ic_paolink"
+        android:label="PaoLink"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:localeConfig="@xml/locales_config"
@@ -169,6 +169,21 @@
         </activity>
 
 
+        <!-- PaoLink 唯一入口：分区改尺寸只重排，不重建 -->
+        <activity
+            android:name="com.paopao.paolink.ui.LinkActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".main.MainActivity"
             android:configChanges="keyboardHidden|uiMode"
@@ -176,13 +191,7 @@
             android:launchMode="singleTask"
             android:theme="@style/SplashTheme">
 
-            <!-- Primary Launcher Filter -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
+            <!-- PaoLink：启动入口改到 com.paopao.paolink.ui.LinkActivity -->
 
             <!-- Navigation Role Registration (allows selecting as default nav app) -->
             <intent-filter>

@@ -99,3 +99,4 @@ secrets.properties
 
 # Scratch space used by local research/verification runs
 .work/
+.private/

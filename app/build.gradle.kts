@@ -19,7 +19,7 @@ plugins {
 
 android {
     compileSdk = 36
-    ndkVersion = "29.0.14206865"
+    ndkVersion = "28.2.13676358"
     namespace = "com.andrerinas.openheadunit"
 
     buildFeatures {
@@ -84,11 +84,11 @@ android {
 
     defaultConfig {
         // MiAuto installs as its own package so it can sit alongside DiAuto / DiPlay.
-        applicationId = "com.miauto.app"
+        applicationId = "com.paopao.paolink"
         minSdk = 16
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 15
+        versionName = "1.0.14"
         setProperty("archivesBaseName", "${applicationId}_${versionName}")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true
@@ -346,6 +346,9 @@ val sdkDex = file("libs/icar-sdk.dex")
 val sdkDexBytes: ByteArray = if (sdkDex.exists()) sdkDex.readBytes() else ByteArray(0)
 val iccoaSdkHome = (System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT"))
     ?.let { file(it) }
+    ?: rootProject.file("local.properties").takeIf { it.exists() }
+        ?.readLines()?.firstOrNull { it.startsWith("sdk.dir=") }
+        ?.substringAfter("sdk.dir=")?.let { file(it) }
     ?: file("C:/Users/Administrator/AppData/Local/Android/Sdk")
 val iccoaBuildToolsDir = iccoaSdkHome.resolve("build-tools").listFiles()
     ?.filter { it.isDirectory }

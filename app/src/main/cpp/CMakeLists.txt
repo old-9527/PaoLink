@@ -77,3 +77,13 @@ target_link_libraries(hur_soft_hevc PRIVATE ${log-lib} ${android-lib})
 # Ordinary-UID, read-only legacy AP frequency query.
 add_library(local_hotspot_radio SHARED local_hotspot_radio.c)
 target_compile_options(local_hotspot_radio PRIVATE -Wall -Wextra -Werror)
+
+# Call microphone echo canceller (SpeexDSP, BSD), same build as PaoPlay.
+add_library(speex_echo SHARED
+    speex/speex_echo_jni.c
+    speex/speexdsp/mdf.c speex/speexdsp/preprocess.c speex/speexdsp/fftwrap.c
+    speex/speexdsp/kiss_fft.c speex/speexdsp/kiss_fftr.c speex/speexdsp/filterbank.c)
+target_include_directories(speex_echo PRIVATE speex/speexdsp speex/speexdsp/include)
+target_compile_definitions(speex_echo PRIVATE FLOATING_POINT USE_KISS_FFT EXPORT=)
+target_compile_options(speex_echo PRIVATE -O2 -Wno-unused-parameter)
+target_link_libraries(speex_echo m)

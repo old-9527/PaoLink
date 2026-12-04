@@ -43,6 +43,10 @@ public class IccoaManager {
         void onCastStarted();
         /** 手机导航信息（POC-2 / BYD 仪表与 HUD 的数据源）。 */
         void onNavigation(UCarCommon.NavigationInfo info);
+        /** 手机正在放的歌（歌名、歌手、封面、进度、播放状态），给跑跑桌面的音乐卡和方向盘按键用。 */
+        void onMusic(UCarCommon.MusicInfo info);
+        /** 手机音乐的声音焦点被别的 App 永久拿走（比如容器里开始放汽水音乐）：SDK 已停了声音，但手机还在放。 */
+        void onMusicFocusLost();
     }
 
     private final Context appCtx;
@@ -56,11 +60,22 @@ public class IccoaManager {
     private static final int CAST_RETRY_MAX = 20;
     private int castRetry = 0;
 
+    // UCarConnectState 的状态码（编译用的 SDK 存根里不是编译期常量，switch 用不了）。
+    private static final int STATE_DISCONNECT = 1;
+    private static final int STATE_CONNECTED = 2;
+    private static final int STATE_CONNECT_FAILED = 3;
+    private static final int STATE_CAST_CONNECTED = 4;
+    private static final int STATE_CAST_DISCONNECTED = 5;
+
     // ---- 状态机 ----
     private volatile boolean sdkInitialized = false;
     private volatile boolean sdkReady = false;
     private volatile boolean castStarted = false;
+    /** 收到「投屏通道已连」（状态 4）后才为 true，会话结束清掉。 */
+    private volatile boolean castChannelReady = false;
     private volatile String lastPinCode = null;
+    /** 当前连着的手机（SDK 回调里的设备号），回到投屏时要用。 */
+    private volatile String connectedDeviceId = null;
 
     /** 会话结束后重新广播的延时：留出 SDK 内部收尾时间，避免与断连流程竞争。 */
     private static final long RE_ADVERTISE_DELAY_MS = 1200L;
@@ -73,6 +88,8 @@ public class IccoaManager {
      * 荣耀车联 / HiCar 的车机端做法是周期性重播，本常量即那个周期。
      */
     private static final long AUTO_REFRESH_INTERVAL_MS = 30_000L;
+    /** 手机蓝牙连上来看过车机后，这么久内不自动换码。 */
+    private static final long PROBE_HOLD_MS = 60_000L;
 
     /** 会话是否正在进行（手机连接中或已连接）。由连接回调维护，看门狗据此避让。 */
     private volatile boolean sessionActive = false;
@@ -113,6 +130,12 @@ public class IccoaManager {
             scheduleAutoRefresh();
             return;
         }
+        // 有手机刚连上来看过车机（OPPO 先读信息、再让用户在手机上确认）：这时换码会让手机拿到的信息过期，先不换。
+        if (com.paopao.paolink.core.BleProbe.probedWithin(PROBE_HOLD_MS)) {
+            log("自动刷新：手机 " + (PROBE_HOLD_MS / 1000) + " 秒内连上来看过，先不换码");
+            scheduleAutoRefresh();
+            return;
+        }
         log("★ 自动刷新：超过 " + (AUTO_REFRESH_INTERVAL_MS / 1000) + " 秒未连接 → 重播以重新触发手机弹窗");
         reAdvertise();
         scheduleAutoRefresh();
@@ -137,9 +160,96 @@ public class IccoaManager {
 
     public void setScreenSize(int w, int h) {
         screenW = w; screenH = h; videoW = w; videoH = h;
+        // SDK 已初始化（还没连上手机）时，下一次投屏握手读的是它内部这两个字段。
+        if (adapter != null) {
+            try {
+                setField(adapter, "mVideoDisplayWidth", w);
+                setField(adapter, "mVideoDisplayHeight", h);
+            } catch (Throwable t) {
+                log("更新投屏尺寸失败: " + t);
+            }
+        }
+    }
+
+    private static Object field(Object target, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+    }
+
+    private static void setField(Object target, String name, int value) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.setInt(target, value);
+    }
+
+    /** 帧率，SDK 只认 15..60；init 时写进配置，进程内只生效一次。 */
+    private int fps = 60;
+
+    public void setFps(int value) {
+        fps = value;
+    }
+
+    /**
+     * 车机触摸转给手机。动作码、手指编号原样交给 SDK（SDK 自带的 UCarSurfaceView 也是这么做的），
+     * 坐标换算到投屏尺寸：SDK 再按「投屏尺寸 → 手机画面尺寸」映射一次。
+     */
+    /**
+     * 失去焦点后 SDK 只丢声音、不会自己再要焦点；用户要接着听手机的歌时调一次，下一段声音到来时 SDK 重新申请。
+     */
+    public void allowMusicFocus() {
+        if (adapter == null) return;
+        try { adapter.allowGainAudioFocus(); } catch (Throwable t) { log("allowGainAudioFocus 异常: " + t); }
+    }
+
+    /** 媒体键（播放/暂停/上一首/下一首）发给手机：和原车 Carlink 一样先按下再抬起。 */
+    public void sendMediaKey(UCarCommon.KeyCodeType code) {
+        if (adapter == null || !sessionActive) return;
+        try {
+            adapter.sendKeyEvent(UCarCommon.KeyEventActionType.KEY_EVENT_ACTION_DOWN, code, 0);
+            adapter.sendKeyEvent(UCarCommon.KeyEventActionType.KEY_EVENT_ACTION_UP, code, 0);
+        } catch (Throwable t) {
+            log("sendKeyEvent 异常: " + t);
+        }
+    }
+
+    public boolean sendTouch(android.view.MotionEvent event, int viewWidth, int viewHeight) {
+        UCarAdapter a = adapter;
+        if (a == null || !castStarted || viewWidth <= 0 || viewHeight <= 0) return false;
+        int count = event.getPointerCount();
+        int[] ids = new int[count];
+        int[] xs = new int[count];
+        int[] ys = new int[count];
+        for (int i = 0; i < count; i++) {
+            ids[i] = event.getPointerId(i);
+            xs[i] = Math.max(0, Math.min(videoW - 1, Math.round(event.getX(i) * videoW / viewWidth)));
+            ys[i] = Math.max(0, Math.min(videoH - 1, Math.round(event.getY(i) * videoH / viewHeight)));
+        }
+        try {
+            return a.sendTouchEvent(event.getAction(), count, ids, xs, ys);
+        } catch (Throwable t) {
+            log("sendTouchEvent 异常: " + t);
+            return false;
+        }
+    }
+
+    public boolean isCasting() {
+        return castStarted;
     }
 
     public String getLastPinCode() { return lastPinCode; }
+
+    /**
+     * Surface 被销毁（分区改尺寸、换分辨率时 SurfaceView 会重建）。解码器跟着旧 Surface 一起失效，
+     * 这里先停投；新 Surface 到了由 {@link #setSurface} 重新起投，SDK 发现解码器出错会自己重建。
+     */
+    public void clearSurface() {
+        surface = null;
+        if (castStarted && adapter != null) {
+            try { adapter.pauseCast(); } catch (Throwable t) { log("pauseCast(Surface 销毁) 异常: " + t); }
+        }
+        castStarted = false;
+    }
 
     /** Surface 就绪 / 变化（Activity 的 surfaceChanged 回调里调用）。 */
     public void setSurface(Surface s) {
@@ -216,6 +326,7 @@ public class IccoaManager {
         try { adapter.stopAdvertise(); } catch (Throwable t) { log("stopAdvertise(重播前) 异常: " + t); }
         sdkReady = true;
         castStarted = false;
+        castChannelReady = false;
         castRetry = 0;
         lastPinCode = null;
         doAdvertise();
@@ -251,6 +362,7 @@ public class IccoaManager {
         cancelAutoRefresh();
         sessionActive = false;
         castStarted = false;
+        castChannelReady = false;
         sdkReady = false;
         lastPinCode = null;
         // 保留 sdkInitialized —— init() 进程一次性，重启只走 reAdvertise()。
@@ -262,6 +374,23 @@ public class IccoaManager {
      * <p>与 {@link #stop()} 的区别：{@code stop()} 会停掉广播（相当于彻底关机位），
      * 本方法只拆会话，车机仍可被发现。
      */
+    /**
+     * 手机上点了「返回车机」（状态 6）之后，用户在车机上点「回到手机投屏」：让手机接着投屏。
+     * 原车 Carlink 也是这样回来的：resumeApp(设备, 普通投屏) 再允许拿声音焦点。
+     */
+    public void resumeCast() {
+        String device = connectedDeviceId;
+        log("=== 回到手机投屏 device=" + device + " ===");
+        if (adapter == null || device == null) return;
+        try {
+            boolean ok = adapter.resumeApp(device, 0);
+            log((ok ? "✓ " : "✗ ") + "resumeApp() = " + ok);
+            adapter.allowGainAudioFocus();
+        } catch (Throwable t) {
+            log("resumeApp 异常: " + t);
+        }
+    }
+
     public void disconnectSession() {
         log("=== 断开当前会话（保持广播）===");
         if (adapter != null) {
@@ -270,6 +399,7 @@ public class IccoaManager {
         }
         sessionActive = false;
         castStarted = false;
+        castChannelReady = false;
         lastPinCode = null;
         scheduleReAdvertise();
         scheduleAutoRefresh();
@@ -283,7 +413,6 @@ public class IccoaManager {
         if (adapter == null) return;
         boolean ok = adapter.startAdvertise();
         log((ok ? "✓ " : "✗ ") + "startAdvertise() = " + ok);
-        tryStartCast();
     }
 
     /**
@@ -294,7 +423,9 @@ public class IccoaManager {
      * 这里的十秒预算只用于「Surface 已设但尚未 valid」的短暂窗口。
      */
     private void tryStartCast() {
-        if (!sdkReady || castStarted || adapter == null) return;
+        // 投屏通道起来前不能交 Surface：SDK 那时不知道视频格式，会留下一个没有解码器的播放器，
+        // 之后整场会话都复用它，结果首次连接黑屏（断开重连才好）。
+        if (!sdkReady || !castChannelReady || castStarted || adapter == null) return;
         Surface s = surface;
         if (s == null || !s.isValid()) {
             if (castRetry < CAST_RETRY_MAX) {
@@ -327,24 +458,45 @@ public class IccoaManager {
         }
 
         @Override
-        public void onConnectStateChanged(String deviceID, int oldState, int newState) {
-            log("onConnectStateChanged " + stateName(oldState) + " -> " + stateName(newState));
-            if (newState == 0 && oldState != 0) {
-                // 会话真正结束（不是启动时的初始 DISCONNECTED）。清掉已过期的配对码并延时重新
-                // 广播：手机端 CarWith 会重新发现车机并触发一次全新配对（新的 onPinCode）。
-                sessionActive = false;
-                lastPinCode = null;
-                castStarted = false;
-                scheduleReAdvertise();
-                scheduleAutoRefresh();
-            } else if (newState == 2 || newState == 3) {
-                // 已连上：撤销任何待执行的重新广播，免得刚连上就被重启广播打断；看门狗也会因此空转。
-                sessionActive = true;
-                main.removeCallbacks(reAdvertiseRunnable);
+        public void onConnectStateChanged(String deviceID, int state, int parameter) {
+            // SDK 回调是 (设备, 状态, 附加参数)，不是 (旧状态, 新状态)：
+            // 1 断开 / 2 已连接 / 3 连接失败(参数为错误码) / 4 投屏通道已连 / 5 投屏通道断开 / 6 手机回桌面 / 7 回前台。
+            log("onConnectStateChanged " + stateName(state) + " parameter=" + parameter);
+            switch (state) {
+                case STATE_CAST_DISCONNECTED:
+                case STATE_DISCONNECT:
+                case STATE_CONNECT_FAILED:
+                    // 会话结束：清掉过期配对码，延时重新广播，手机端会重新发现车机并走一次全新配对。
+                    sessionActive = false;
+                    lastPinCode = null;
+                    connectedDeviceId = null;
+                    castStarted = false;
+                    castChannelReady = false;
+                    scheduleReAdvertise();
+                    scheduleAutoRefresh();
+                    break;
+                case STATE_CONNECTED:
+                    // 已连上：撤销待执行的重新广播，免得刚连上就被打断。
+                    sessionActive = true;
+                    connectedDeviceId = deviceID;
+                    main.removeCallbacks(reAdvertiseRunnable);
+                    break;
+                case STATE_CAST_CONNECTED:
+                    // 投屏通道起来、视频格式已知，这时交 Surface 才建得出解码器；广播时那次 startCast 必然失败。
+                    sessionActive = true;
+                    connectedDeviceId = deviceID;
+                    main.removeCallbacks(reAdvertiseRunnable);
+                    main.post(() -> {
+                        castChannelReady = true;
+                        castStarted = false;
+                        castRetry = 0;
+                        tryStartCast();
+                    });
+                    break;
+                default:
+                    break;
             }
-            // newState == 1（CONNECTING）刻意不置 sessionActive：若协商卡死超过一个刷新周期，
-            // 看门狗需要能重播把它救回来。正常协商只需数秒，30 秒的余量足够。
-            final int st = newState;
+            final int st = state;
             main.post(() -> listener.onConnectionState(st));
         }
 
@@ -390,11 +542,20 @@ public class IccoaManager {
             listener.onNavigation(info);
         }
 
-        @Override public void onMusicInfoReceived(String phoneId, UCarCommon.MusicInfo info) { }
+        @Override
+        public void onMusicInfoReceived(String phoneId, UCarCommon.MusicInfo info) {
+            main.post(() -> listener.onMusic(info));
+        }
         @Override public void onCallInfoReceived(String phoneId, UCarCommon.CallInfo info) { }
         @Override public void onPhoneStateInfoReceived(String phoneId, UCarCommon.PhoneStateInfo info) { }
         @Override public void onPOIReceived(String phoneId, UCarCommon.POIAddress poi) { }
-        @Override public void onAudioFocusChanged(UCarCommon.AudioType type, int focus) { }
+        @Override
+        public void onAudioFocusChanged(UCarCommon.AudioType type, int focus) {
+            if (type == UCarCommon.AudioType.STREAM_CAST_MUSIC && focus == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                log("手机音乐失去声音焦点");
+                main.post(listener::onMusicFocusLost);
+            }
+        }
 
         @Override
         @SuppressWarnings("rawtypes")
@@ -425,7 +586,7 @@ public class IccoaManager {
         int densityDpi = dm.densityDpi;
         int dpi = clamp(320, 120, 640);
         int realDpi = clamp(densityDpi, 120, 640);
-        int fps = clamp(60, 15, 60);
+        int fps = clamp(this.fps, 15, 60);
         int sw = Math.max(1, screenW), sh = Math.max(1, screenH);
         int vw = Math.max(1, videoW), vh = Math.max(1, videoH);
 
@@ -445,7 +606,8 @@ public class IccoaManager {
                 .setVideoDisplayWidth(vw)
                 .setVideoDisplayHeight(vh)
                 .setSupportP2P(true)
-                .setSupportSoftAP(true)
+                // 车机开热点要系统权限，跑跑是普通应用开不了；只报 P2P，手机就改用 Wi-Fi 直连。
+                .setSupportSoftAP(false)
                 .setSupportCamera(false)
                 .setSupportHevc(false)
                 .setSupportMic(true)
@@ -516,10 +678,13 @@ public class IccoaManager {
 
     private static String stateName(int s) {
         switch (s) {
-            case 0: return "DISCONNECTED";
-            case 1: return "CONNECTING";
+            case 1: return "DISCONNECT";
             case 2: return "CONNECTED";
-            case 3: return "ESTABLISHED";
+            case 3: return "CONNECT_FAILED";
+            case 4: return "CAST_CONNECTED";
+            case 5: return "CAST_DISCONNECTED";
+            case 6: return "GO_TO_HOME";
+            case 7: return "BACK_TO_FOREGROUND";
             default: return "STATE_" + s;
         }
     }
